@@ -1,0 +1,85 @@
+diff --git a/node_modules/@openmouse/protocol/dist/drivers/logitech/hidpp.js b/node_modules/@openmouse/protocol/dist/drivers/logitech/hidpp.js
+index 62a5566..913e139 100644
+--- a/node_modules/@openmouse/protocol/dist/drivers/logitech/hidpp.js
++++ b/node_modules/@openmouse/protocol/dist/drivers/logitech/hidpp.js
+@@ -114,6 +114,8 @@ const FEATURE = {
+     smartShift: 0x2111,
+     smartShiftLegacy: 0x2110,
+     hiresWheel: 0x2121,
++    verticalScrolling: 0x2100,
++    pointerSpeed: 0x2205,
+     thumbWheel: 0x2150,
+     friendlyName: 0x0007,
+     hostsInfo: 0x1815,
+@@ -413,7 +415,26 @@ export class LogitechHidppClient {
+         if (extended?.index)
+             return true;
+         const legacy = await this.getFeature(FEATURE.adjustableDpi).catch(() => null);
+-        return (legacy?.index ?? 0) !== 0;
++        if ((legacy?.index ?? 0) !== 0)
++            return true;
++        return this.hasFixedSensor();
++    }
++    /**
++     * A mouse with a fixed-resolution sensor (Marathon M705, 046d:406d behind a
++     * Unifying receiver) has no DPI feature at all. Pointer speed plus a scroll
++     * wheel feature is what tells it apart from a keyboard with a touchpad, which
++     * never has a wheel. Such a mouse gets battery, wheel and button controls but
++     * no DPI, polling or lift-off settings.
++     */
++    async hasFixedSensor() {
++        const speed = await this.getFeature(FEATURE.pointerSpeed).catch(() => null);
++        if (!(speed?.index ?? 0))
++            return false;
++        const hires = await this.getFeature(FEATURE.hiresWheel).catch(() => null);
++        if ((hires?.index ?? 0) !== 0)
++            return true;
++        const vertical = await this.getFeature(FEATURE.verticalScrolling).catch(() => null);
++        return (vertical?.index ?? 0) !== 0;
+     }
+     /**
+      * Any Logitech device speaking HID++, not just the receivers we happen to
+@@ -480,10 +501,11 @@ export class LogitechHidppClient {
+         const batteryVoltageFeature = await this.getFeature(FEATURE.batteryVoltage);
+         const adcMeasurementFeature = await this.getFeature(FEATURE.adcMeasurement);
+         const dpiFeature = await this.resolveDpiFeature();
++        const fixedSensor = !dpiFeature.index && await this.hasFixedSensor();
+         // Keyboards, headsets and receivers for other devices all speak HID++, so
+         // the picker cannot filter them out by descriptor. A sensor feature is what
+         // actually distinguishes a mouse, and it is only knowable once connected.
+-        if (!dpiFeature.index) {
++        if (!dpiFeature.index && !fixedSensor) {
+             // `resolveDeviceIndex()`'s direct-connect fast path trusts the first
+             // HID++2.0-answering index without a sensor probe — cheap and correct
+             // for the common case, but confirmed wrong on real hardware (a PRO X
+@@ -526,10 +548,12 @@ export class LogitechHidppClient {
+         else if (adcMeasurementFeature.index && battery.voltageMv === undefined) {
+             battery.voltageMv = (await this.readAdcMeasurement(adcMeasurementFeature.index)).voltageMv;
+         }
+-        const dpiState = dpiFeature.legacy
+-            ? await this.readLegacyDpi(dpiFeature.index)
+-            : await this.readDpi(dpiFeature.index);
+-        const dpiCapabilities = dpiFeature.legacy
++        const dpiState = fixedSensor
++            ? { dpi: 0, dpiY: 0, lod: null }
++            : dpiFeature.legacy
++                ? await this.readLegacyDpi(dpiFeature.index)
++                : await this.readDpi(dpiFeature.index);
++        const dpiCapabilities = fixedSensor || dpiFeature.legacy
+             ? { separateAxes: false, liftOff: false }
+             : await this.readDpiCapabilities(dpiFeature.index);
+         const supportsSeparateDpiAxes = dpiCapabilities.separateAxes;
+@@ -613,6 +637,13 @@ export class LogitechHidppClient {
+                 family: "logitech-hidpp",
+                 // Logitech allows Lift-off Distance modification only when Gaming Surface Mode is set to "on" or "auto"
+                 lodRequiresSurface: true,
++                // Fixed-sensor mouse: nothing here is adjustable, so keep the
++                // settings grid and the cards that would only fail hidden.
++                settingsReady: fixedSensor ? false : undefined,
++                hidePollingCard: fixedSensor ? true : undefined,
++                hideProcessingCard: fixedSensor ? true : undefined,
++                hideSleepCard: fixedSensor ? true : undefined,
++                hideSignalCard: fixedSensor ? true : undefined,
+                 // Direct-connect mice report their rate but keep the writable copy in
+                 // the onboard profile. It is editable again once the profile write path
+                 // is available for that format.

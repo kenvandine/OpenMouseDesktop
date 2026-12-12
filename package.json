@@ -11,9 +11,11 @@
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
+    "patch-package": "^8.0.1",
     "typescript": "^5.9.0"
   },
   "scripts": {
-    "typecheck": "tsc -p gpui/tsconfig.json"
+    "typecheck": "tsc -p gpui/tsconfig.json",
+    "postinstall": "patch-package"
   }
 }
